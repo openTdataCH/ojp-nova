@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from xsdata.models.datatype import XmlDateTime
 
+from api.errors import InternalServerError
 from ojp import Ojp, Ojpresponse, OtherError, ServiceDelivery, ServiceDeliveryStructure
 from ojp2 import OperatorRef
 
@@ -87,12 +88,14 @@ def sloid2didok(sloid: str) -> int:
 
         # if bigger than 100000 -> no add. This is used for the 11-14 prefixes that are used for sloid that are used for local public transport
         # outside Switzerland
-        if int(tmp) > 100000:
-            return int(tmp)
-        tmp_int = 8500000 + int(tmp)
-        tmp_str = my_dict.get(str(tmp_int), str(tmp_int))  # replaces if it is in the table or gets the value back
-        return int(tmp_str)
-
+        if tmp and tmp.isnumeric():
+            if int(tmp) > 100000:
+                return int(tmp)
+            tmp_int = 8500000 + int(tmp)
+            tmp_str = my_dict.get(str(tmp_int), str(tmp_int))  # replaces if it is in the table or gets the value back
+            return int(tmp_str)
+        else:
+            raise InternalServerError(message=f"Failed to convert sloid {sloid} to didok.")
 
 def is_version_2_0(xml_string: str) -> bool:
     # simple test to see if the xml is OJP version 2.0 (or should be)
