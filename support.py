@@ -1,7 +1,9 @@
 import logging
 import random
 import re
+from dataclasses import fields, is_dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from xsdata.models.datatype import XmlDateTime
 
@@ -180,3 +182,43 @@ class OJPError(Exception):
     # __str__ is to print() the value
     def __str__(self) -> str:
         return repr(self.value)
+
+
+def find_min_occurs_violations(obj: Any, path: str = "", seen: set[int] | None = None) -> list[str]:
+    """
+    Walks a dataclass tree and returns the paths of all fields whose schema metadata declares
+    min_occurs >= 1 but whose value is missing (None) or an empty list. This is an in-memory
+    equivalent of an XSD minOccurs validation: the xsdata generated classes carry the min_occurs
+    metadata, so no XSD file and no XML (re-)parse is needed. Cost is O(number of fields).
+    """
+    violations: list[str] = []
+    if seen is None:
+        seen = set()
+    if not is_dataclass(obj) or isinstance(obj, type) or id(obj) in seen:
+        return violations
+    seen.add(id(obj))
+    for field in fields(obj):
+        # xsdata generated classes express required elements either as min_occurs >= 1 or as required: True
+        min_occurs = field.metadata.get("min_occurs", 1 if field.metadata.get("required") else 0)
+        value = getattr(obj, field.name)
+        field_path = f"{path}{type(obj).__name__}.{field.name}"
+        if isinstance(value, list):
+            if int(min_occurs) >= 1 and len(value) == 0:
+                violations.append(field_path)
+            for item in value:
+                violations.extend(find_min_occurs_violations(item, field_path + "[].", seen))
+        else:
+            if int(min_occurs) >= 1 and value is None:
+                violations.append(field_path)
+            violations.extend(find_min_occurs_violations(value, field_path + ".", seen))
+    return violations
+
+
+def validate_required_elements(obj: Any, description: str = "XML object") -> None:
+    """
+    Raises an OJPError when the given xsdata generated object violates a min_occurs >= 1 constraint
+    of the schema it was generated from (e.g. verbindung/reisender in a NOVA Preisauskunft request).
+    """
+    violations = find_min_occurs_violations(obj)
+    if violations:
+        raise OJPError(f"{description} is missing required elements (min_occurs >= 1): {', '.join(violations)}")

@@ -24,6 +24,7 @@ from ojp2 import (
     ServiceDelivery,
     ServiceDeliveryStructure,
 )
+from support import OJPError
 from test_network_flow import call_ojp_20, test_nova_request_reply_for_ojp2
 
 
@@ -62,6 +63,8 @@ class FareServiceOjp2(OjpFareService):
                     r, media_type="application/xml; charset=utf-8", status_code=s
                 )
 
+        except OJPError as error:
+            return error_handler.handle_error(InvalidOjpRequestError(message=str(error)))
         except ApiError as error:
             return error_handler.handle_error(error)
 

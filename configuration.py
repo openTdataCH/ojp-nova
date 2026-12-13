@@ -42,6 +42,11 @@ LOG_LEVEL = getenv("LOG_LEVEL", logging.getLevelName(logging.INFO))
 XML_LOG_ENABLED = getenv("XML_LOG_ENABLED", "true").lower() in _enabled_values
 XML_LOG_DIR = getenv("XML_LOG_DIR", "generated")
 
+# Validates the generated NOVA request in-memory against the min_occurs constraints of the NOVA
+# schema (the xsdata generated classes carry the min_occurs metadata, so no XSD file or XML parse is
+# needed). This is cheap (walks the dataclass tree once), but can be disabled if performance requires it.
+VALIDATE_NOVA_REQUEST = getenv("VALIDATE_NOVA_REQUEST", "true").lower() in _enabled_values
+
 DIDOK_PERMALINK = "https://opentransportdata.swiss/de/dataset/service-points-full/permalink"
 HTTPS = False
 SSL_KEYFILE = ''

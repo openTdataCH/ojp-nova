@@ -9,6 +9,7 @@ from configuration import (
     NOVA_VERKAUFS_GERAETE_ID,
     NOVA_VERKAUFS_STELLE,
     NOVA_VERTRIEBS_PUNKT,
+    VALIDATE_NOVA_REQUEST,
 )
 from nova import (
     ClientIdentifier,
@@ -33,7 +34,12 @@ from ojp2 import (
     PassengerCategoryEnumeration,
     TimedLegStructure,
 )
-from support import OJPError, process_operating_ref_ojp2, sloid2didok
+from support import (
+    OJPError,
+    process_operating_ref_ojp2,
+    sloid2didok,
+    validate_required_elements,
+)
 
 
 def map_timed_leg_to_segment(timed_leg: TimedLegStructure) -> FahrplanVerbindungsSegment:
@@ -147,6 +153,7 @@ def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftSe
         taxonomie_klasse_pfad.append(TaxonomieKlassePfad(klassen_name="Einzelfahrten"))
         angebots_filters.append(TaxonomieFilter(produkt_taxonomie=produkt_taxonomie, taxonomie_klasse_pfad=taxonomie_klasse_pfad))
     # travellers
+    travellers = []
     try:
         if ojp.ojprequest.service_request.ojpfare_request[0].params.traveller is None:
             travellers = []
@@ -236,7 +243,11 @@ def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftSe
                         alter=r_alter, externe_reisenden_referenz_id=r_referenz, reisenden_typ=r_typ, ermaessigungs_karte_code=["HTA"]
                     )
             reisende.append(reisender)
-    return PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput(
+    if not verbindungen:
+        raise OJPError("No pricable verbindung in the OJPFare request. NOVA requires at least one verbindung element.")
+    if not reisende:
+        raise OJPError("No reisender in the OJPFare request. NOVA requires at least one reisender element.")
+    nova_request = PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput(
         body=PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput.Body(
             erstelle_preis_auskunft=ErstellePreisAuskunft(
                 preis_auskunft_request=VerbindungPreisAuskunftRequest(
@@ -256,6 +267,9 @@ def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftSe
             )
         )
     )
+    if VALIDATE_NOVA_REQUEST:
+        validate_required_elements(nova_request, "NOVA ErstellePreisAuskunft request")
+    return nova_request
 
 
 def test_ojp2_fare_request_to_nova_request(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput:
