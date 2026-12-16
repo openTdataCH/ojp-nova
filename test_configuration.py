@@ -1,3 +1,5 @@
+"""Reservoir of OJP trip-request input files for the test scripts: READFILE lists
+the XML files from input/ used by test_network_flow.py and the other test clients."""
 READFILE = []
 
 READFILE.append("input/input_sloid_test_with_didok_request.xml")

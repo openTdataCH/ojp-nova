@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""
+Main entry point of the ojp-nova fare service: a FastAPI app that accepts OJP requests on one endpoint,
+detects the OJP version (1.0/2.0), and dispatches to the matching FareServiceOjp1/Ojp2.
+Fetches the NOVA OAuth2 token once at startup (lifespan). Run directly or via uvicorn.
+"""
 
 import logging
 

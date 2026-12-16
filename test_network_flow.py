@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+"""
+Network flow between the OJP server and NOVA, shared by the API services and the test harness.
+
+Contains: calls to the OJP 2000/20 backends (forwarding), the OAuth2Helper plus the cached NOVA
+token/client used to call the NOVA Preisauskunft service, and the test runner (main) that replays
+the input/ trip request files end to end. The API layer (api/) imports test_nova_request_reply* from here.
+"""
 
 import argparse
 import json
@@ -75,6 +82,8 @@ ns_map = {'': 'http://www.siri.org.uk/siri', 'ojp': 'http://www.vdv.de/ojp'}
 
 
 def call_ojp_2000(request_body: str) -> tuple[int, str]:
+    """POSTs a raw OJP 1.0 request to the OJP 2000 backend (Bearer OJP_TOKEN) and returns (status, body).
+    Used to forward non-fare requests and to fetch trip deliveries in the test flow."""
     try:
         access_token = OJP_TOKEN
         headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
@@ -89,6 +98,8 @@ def call_ojp_2000(request_body: str) -> tuple[int, str]:
 
 
 def call_ojp_20(request_body: str) -> tuple[int, str]:
+    """POSTs a raw OJP 2.0 request to the OJP 20 backend (Bearer OJP_2_TOKEN) and returns (status, body).
+    Used to forward non-fare requests and to fetch trip deliveries in the test flow."""
     try:
         access_token = OJP_2_TOKEN
         headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
@@ -103,12 +114,15 @@ def call_ojp_20(request_body: str) -> tuple[int, str]:
 
 
 class OAuth2Helper:
+    """OAuth2 client-credentials helper for the NOVA token endpoint; caches the token and its expiry."""
+
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
     # refresh the token slightly before it actually expires
     EXPIRY_MARGIN_SECONDS = 30
 
     def __init__(self, url: str, client_id: str, client_secret: str, scope: str):
+        """Stores the token endpoint and credentials; no token is fetched yet."""
         urllib3.disable_warnings()
         self.url = url
         self.client_id = client_id
@@ -119,6 +133,8 @@ class OAuth2Helper:
         self._lock = threading.Lock()
 
     def get_token(self, new_token: bool = False) -> Any:
+        """Returns the cached access token; fetches a new one when forced, when none is cached yet,
+        or when the cached one has expired (expires_in minus a safety margin)."""
         with self._lock:
             if new_token or not self.current_token or time.time() >= self.token_expires_at:
                 data = {'grant_type': 'client_credentials', 'scope': self.scope}
@@ -164,6 +180,8 @@ _nova_client: Client | None = None
 
 
 def get_nova_client() -> Client:
+    """Returns the cached xsdata SOAP client for the NOVA Preisauskunft service (built once).
+    The client holds no token itself (the token goes into the headers of each request), so caching is safe."""
     # the client holds no token itself (the token goes into the headers of each request), so it can be cached
     global _nova_client
     if _nova_client is None:
@@ -182,6 +200,7 @@ def get_nova_client() -> Client:
 
 
 def _send_nova_request_with_token(nova_request: Any, access_token: str) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Sends a NOVA Preisauskunft request with the given bearer token; raises NoNovaResponseError on empty reply."""
     headers = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
     nova_client = get_nova_client()
     nova_response: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None = nova_client.send(nova_request, headers=headers)
@@ -192,6 +211,8 @@ def _send_nova_request_with_token(nova_request: Any, access_token: str) -> Preis
 
 
 def _call_nova(nova_request: Any) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Sends a NOVA request with the cached token; on a 401 (token timed out) fetches a fresh token
+    and retries exactly once. Other HTTP errors propagate."""
     oauth_helper = get_nova_oauth_helper()
     try:
         return _send_nova_request_with_token(nova_request, oauth_helper.get_token())
@@ -204,16 +225,19 @@ def _call_nova(nova_request: Any) -> PreisAuskunftServicePortTypeSoapv14Erstelle
 
 
 def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Maps an OJP 1.0 fare request to a NOVA request and sends it (used by the OJP1 API service)."""
     nova_request = test_ojp_fare_request_to_nova_request(ojp)
     return _call_nova(nova_request)
 
 
 def test_nova_request_reply_for_ojp2(ojp: Ojp2) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Maps an OJP 2.0 fare request to a NOVA request and sends it (used by the OJP2 API service)."""
     nova_request = test_ojp2_fare_request_to_nova_request(ojp)
     return _call_nova(nova_request)
 
 
 def check_configuration() -> None:
+    """Aborts the test run when the NOVA client secret is not configured."""
     if not NOVA_CLIENT_SECRET:
         logger.error("Nova client secret not set in the configuration")
         sys.exit(1)
@@ -240,6 +264,7 @@ def split_entitlements(value: Any) -> list[str]:
 
 
 def build_ojp2_fare_params(travellers: list[dict[str, Any]], subscriptions: str | bool | None, relationship: Any) -> FareParamStructure2:
+    """Builds the OJP2 FareParamStructure (travellers, entitlements, fare authority filter) for the test flow."""
 
     # travellers can't be empty. we already checked
     ojptravellers = []
@@ -280,6 +305,7 @@ def build_ojp2_fare_params(travellers: list[dict[str, Any]], subscriptions: str 
 
 
 def build_ojp_fare_params(travellers: list[dict[str, Any]], subscriptions: str | bool | None, relationship: Any) -> FareParamStructure:
+    """Builds the OJP1 FareParamStructure (travellers, entitlements, fare authority filter) for the test flow."""
 
     # travellers can't be empty. we already checked
     ojptravellers = []
@@ -333,6 +359,7 @@ def non_negative_int(value: str) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parses the test-runner CLI args (--all / --id N / --abort)."""
     parser = argparse.ArgumentParser(description="Run network flow tests.")
     # allow either --all or --id, or neither. If both provided prefer --id.
     parser.add_argument("--all", action="store_true", help="Run all tests")
@@ -342,6 +369,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Test runner: replays the active entries of test_configuration.json end to end
+    (OJP trip request -> trip delivery -> fare request -> NOVA -> fare delivery) and reports failures."""
     args = parse_args(argv)
 
     number_of_failed_tests = 0

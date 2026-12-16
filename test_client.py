@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""Load-test client for the OJP 1.0 OJPFare service (server.py): sends a generated
+OJPTripRequest in a loop, maps the trip result to an OJPFareRequest and posts it
+too, then sends a faulty request on purpose to check error handling."""
 from time import sleep
 
 import requests

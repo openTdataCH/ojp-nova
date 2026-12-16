@@ -1,7 +1,17 @@
+"""Helpers for the (deprecated) XSLT-based conversion between OJP 1.0 and OJP 2.0 XML.
+
+Used to detect the OJP version of an XML request and to apply an XSLT stylesheet
+from the xslt/ folder in order to transform the XML between the two OJP versions.
+"""
 from lxml import etree
 
 
 def is_version_2_0(xml_string: str) -> bool:
+    """Check whether an OJP XML string declares version 2.0.
+
+    Inspects the first two lines (with or without an XML header) and returns
+    True if version="2.0" is found, which selects the OJP 2.0 code path.
+    """
     # simple test to see if the xml is OJP version 2.0 (or should be)
     # Split the string into lines
     lines = xml_string.splitlines()
@@ -18,6 +28,10 @@ def is_version_2_0(xml_string: str) -> bool:
 
 
 def transform_xml(xml_string: str, xslt_file: str) -> str | None:
+    """Apply the XSLT stylesheet xslt_file to xml_string and return the result as a string.
+
+    Returns None (and prints the error) if parsing or the transformation fails.
+    """
     try:
         # Parse the XML string
         xml_doc = etree.fromstring(xml_string)

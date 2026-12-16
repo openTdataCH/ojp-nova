@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""Experimental client that downloads the NOVA Vertriebsstammdaten (master data) file:
+requests it via SOAP, downloads and unzips the gz file and extracts the parking
+entries enriched with DIDOK/SLOID data into a CSV."""
 import csv
 import gzip
 import json
@@ -46,6 +49,7 @@ NOVA_PARKPLATZ_FILE = xml_logger.path("nova_parkplatz.csv")
 
 
 def load_didok_stammdaten() -> dict[str, list[str]]:
+    """Download the DIDOK service-point list and map each stop name to [sloid, didok, name, lon, lat]."""
     r0 = requests.get(DIDOK_PERMALINK)
     res: dict[str, list[str]] = {}
     print(r0.url)
@@ -82,6 +86,7 @@ def load_didok_stammdaten() -> dict[str, list[str]]:
 
 
 def parse_nova_stammdaten_request(body: str) -> VertriebsstammdatenServicePortTypeSoapv14GetStammdatenFileInput:
+    """Parse a NOVA getStammdatenFile SOAP envelope into the xsdata input object."""
     config = ParserConfig(
         base_url=None,
         process_xinclude=False,
@@ -93,15 +98,19 @@ def parse_nova_stammdaten_request(body: str) -> VertriebsstammdatenServicePortTy
 
 
 class OAuth2Helper:
+    """OAuth2 client-credentials helper for the NOVA token endpoint; the token is cached in memory."""
+
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
     def __init__(self, client_id: str, client_secret: str):
+        """Store the NOVA client credentials and initialise the empty token cache."""
         urllib3.disable_warnings()
         self.client_id = client_id
         self.client_secret = client_secret
         self.current_token: dict[str, Any] | None = None
 
     def get_token(self, new_token: bool = False) -> str:
+        """Return the cached OAuth2 access token, fetching a new one from the NOVA token endpoint if needed."""
         if new_token or not self.current_token:
             data: dict[str, str] = {'grant_type': 'client_credentials', 'scope': 'api://e1710a9f-d3e8-4751-b662-42f242e79f20/.default'}
             access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
@@ -112,6 +121,7 @@ class OAuth2Helper:
 
 
 def get_nova_client() -> Client:
+    """Build an xsdata SOAP client for the NOVA Vertriebsstammdaten service, authenticated with a fresh OAuth2 token."""
     # TODO: It might be more elegant to cache this client in some way, but we would need to handle the expiry of the token
     oauth_helper = OAuth2Helper(client_id=NOVA_CLIENT_ID, client_secret=NOVA_CLIENT_SECRET)
     oauth_helper.get_token()
@@ -132,6 +142,7 @@ def get_nova_client() -> Client:
 
 
 def test_get_nova_stammdaten_request() -> str:
+    """Return a canned getStammdatenFile SOAP request as an XML string."""
     astr = """
 <?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
   <soapenv:Header/>
@@ -151,6 +162,7 @@ def test_get_nova_stammdaten_request() -> str:
 
 
 def test_nova_stammdaten_request_reply(ojp: Ojp) -> Any:
+    """Send the given Stammdaten request object through the client and log the XML response."""
     oauth_helper = OAuth2Helper(client_id=NOVA_CLIENT_ID, client_secret=NOVA_CLIENT_SECRET)
     access_token = oauth_helper.get_token()
     headers: dict[str, str] = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
@@ -163,12 +175,14 @@ def test_nova_stammdaten_request_reply(ojp: Ojp) -> Any:
 
 
 def check_configuration() -> None:
+    """Exit with an error message if the NOVA client secret is not configured."""
     if len(NOVA_CLIENT_SECRET) == 0:
         print("Secrets not set in the configuration")
         sys.exit(1)
 
 
 def extractUrlStammdaten(nova_response: VertriebsstammdatenServicePortTypeSoapv14GetStammdatenFile) -> str:
+    """Extract the Stammdaten file download URL from a NOVA getStammdatenFile response."""
     path = nova_response.body.get_stammdaten_file_response.stammdaten_file_response.stammdaten_file_path
     return str(path)
 

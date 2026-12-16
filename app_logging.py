@@ -1,3 +1,8 @@
+"""
+Logging setup for the ojp-nova service: console + rotating file handlers with a custom formatter,
+and filtering of the health-check access logs. Called once at server startup (setup_logging).
+"""
+
 import logging
 import pathlib
 import sys
@@ -20,14 +25,20 @@ LOG_FILE_MAX_BYTES = 8000000
 LOG_FILE_BACKUP_COUNT = 10
 
 class HealthCheckAccessFilter(logging.Filter):
+    """Drops access-log records for the liveness/readiness probes so the logs stay readable."""
+
     def filter(self, record: logging.LogRecord) -> bool:
+        """Returns True unless the record is a health-check request."""
         message = record.getMessage()
         return LIVENESS_PATH not in message and READINESS_PATH not in message
 
 class CustomFormatter(logging.Formatter):
+    """Formats log records as 'timestamp [thread] LEVEL logger : message' with millisecond timestamps."""
+
     converter = time.localtime
 
     def format(self, record: logging.LogRecord) -> str:
+        """Renders the log record, appending exception info if present."""
         timestamp = self.formatTime(
             record,
             datefmt="%Y-%m-%d %H:%M:%S",

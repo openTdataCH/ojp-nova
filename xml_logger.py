@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""
+Debug XML logger: writes serialized OJP/NOVA objects and raw XML strings into the generated/ folder
+when XML_LOG_ENABLED is set, to inspect what is sent to and received from NOVA and the OJP server.
+"""
 
 import pathlib
 from typing import Any

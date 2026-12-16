@@ -1,3 +1,10 @@
+"""
+Shared helper functions and the OJPError exception used across the ojp-nova service and test scripts.
+
+Contents: OJP error-response builder, operator-ref / sloid<->didok conversions, OJP version detection,
+timestamp injection into trip requests, and in-memory min_occurs validation of generated NOVA objects.
+"""
+
 import logging
 import random
 import re
@@ -19,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # define an error response immediatly and make sure the program can send it back (ignores all warnings that were before).
 def error_response(error_text: str) -> Ojp:
+    """Builds an OJP1 error response (ServiceDelivery with OtherError) carrying the given message."""
     return Ojp(
         ojpresponse=Ojpresponse(
             service_delivery=ServiceDelivery(
@@ -31,6 +39,7 @@ def error_response(error_text: str) -> Ojp:
 
 
 def process_operating_ref_ojp2(operator_ref: OperatorRef) -> str:
+    """Normalizes an OJP2 OperatorRef to the string form used by NOVA (delegates to process_operating_ref)."""
     operator_ref_str = operator_ref.value
     #    if operator_ref_str == "L7____":
     #        operator_ref_str="351"
@@ -38,6 +47,7 @@ def process_operating_ref_ojp2(operator_ref: OperatorRef) -> str:
 
 
 def process_operating_ref(operator_ref: str) -> str:
+    """Normalizes an operator reference: strips an 'ojp:' prefix and zero-pads numeric (DIDOK) codes to 6 digits."""
     # operator_ref = operator_ref.value
     # Remove the 'ojp:' prefix if it exists
     operator_ref = operator_ref.removeprefix("ojp:")
@@ -52,6 +62,8 @@ def process_operating_ref(operator_ref: str) -> str:
 
 
 def sloid2didok(sloid: str) -> int:
+    """Converts a SLOID (incl. quay-level '_gen' suffixes and 'ch:1:sloid:' prefixes) into the commercial
+    DIDOK stop number NOVA expects, using a mapping table for known quay-to-stopplace cases."""
     # We make sure that whatever we get is a didok in the end.
     # It might be a didok, when we return it as integer
     # It might be a sloid, then we transform it into a didok (as integer)
@@ -100,6 +112,7 @@ def sloid2didok(sloid: str) -> int:
             raise InternalServerError(message=f"Failed to convert sloid {sloid} to didok.")
 
 def is_version_2_0(xml_string: str) -> bool:
+    """Quick check whether an OJP XML string is version 2.0 (used to pick the right backend/mapping)."""
     # simple test to see if the xml is OJP version 2.0 (or should be)
     # Split the string into lines
     lines = xml_string.splitlines()
@@ -116,6 +129,8 @@ def is_version_2_0(xml_string: str) -> bool:
 
 
 def build_timestamp(days_in_future: int | None = None, start_time: str | None = None) -> str:
+    """Builds an ISO-8601 UTC timestamp 'days_in_future' days ahead at the given HH:MM:SS time
+    (or at a random time between 08:00 and 12:00 if no start_time is given). Used by the test flow."""
     if days_in_future is None and start_time is None:
         raise ValueError("Either days_in_future or start_time must be provided.")
     if days_in_future is not None and (not isinstance(days_in_future, int) or days_in_future < 0):
@@ -150,6 +165,7 @@ def build_timestamp(days_in_future: int | None = None, start_time: str | None = 
 
 
 def insert_before_line_with_substring(text: str, pattern: str, insert: str) -> str:
+    """Inserts a line before the first line containing 'pattern'; returns the text unchanged if absent."""
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
         if pattern in line:
@@ -159,6 +175,7 @@ def insert_before_line_with_substring(text: str, pattern: str, insert: str) -> s
 
 
 def inject_departure_datetime(ojp_trip_request_xml: str, daysinthefuture: int, start_time: str) -> str:
+    """Injects a DepArrTime (in the right namespace per OJP version) before </Origin> in a trip request XML."""
     # TODO: shaky
     # build the date
     ts = build_timestamp(daysinthefuture, start_time)
@@ -173,14 +190,18 @@ def inject_departure_datetime(ojp_trip_request_xml: str, daysinthefuture: int, s
 
 # raising an error and sending it back. Does not add values from err_str
 class OJPError(Exception):
+    """Business-level error of the OJP<->NOVA mapping (e.g. missing required NOVA elements); the API layer
+    catches it and turns it into an InvalidOjpRequestError (HTTP 400) response."""
 
     # Constructor or Initializer
     def __init__(self, value: str) -> None:
+        """Stores the error message and logs it."""
         self.value = value
         logger.error(value)
 
     # __str__ is to print() the value
     def __str__(self) -> str:
+        """Returns the error message for printing."""
         return repr(self.value)
 
 

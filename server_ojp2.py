@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""
+Standalone OJP 2.0 fare service: a FastAPI app that handles OJP2 requests only
+(via FareServiceOjp2). Fetches the NOVA OAuth2 token once at startup (lifespan).
+"""
 
 import logging
 

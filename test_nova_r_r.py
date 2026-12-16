@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""Standalone test client for a direct NOVA Preisauskunft (price enquiry) request:
+reads nova_request.xml, obtains an OAuth2 token and posts the SOAP request to NOVA,
+logging the pretty-printed response."""
 
 import json
 import sys
@@ -21,9 +24,12 @@ ns_map = {'': 'http://www.siri.org.uk/siri', 'ojp': 'http://www.vdv.de/ojp'}
 
 
 class OAuth2Helper:
+    """OAuth2 client-credentials helper for the NOVA token endpoint; the token is cached in memory."""
+
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
     def __init__(self, client_id: str, client_secret: str, scope: str):
+        """Store the NOVA client credentials and scope and initialise the empty token cache."""
         urllib3.disable_warnings()
         self.client_id = client_id
         self.client_secret = client_secret
@@ -31,6 +37,7 @@ class OAuth2Helper:
         self.current_token = None
 
     def get_token(self, new_token: bool = False) -> str:
+        """Return the cached OAuth2 access token, fetching a new one from the NOVA token endpoint if needed."""
         if new_token or not self.current_token:
             data = {'grant_type': 'client_credentials', 'scope': self.scope}
             access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
@@ -41,6 +48,7 @@ class OAuth2Helper:
 
 
 def check_configuration() -> None:
+    """Exit with an error message if the NOVA client secret is not configured."""
     if len(NOVA_CLIENT_SECRET) == 0:
         print("Secrets not set in the configuration")
         sys.exit(1)

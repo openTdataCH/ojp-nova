@@ -1,3 +1,8 @@
+"""
+Central configuration of the ojp-nova service: NOVA and OJP endpoints/credentials from environment
+variables (secrets may be overridden in the untracked local_configuration.py), logging, and test flags.
+"""
+
 # CONFIGURATION:
 import logging
 from os import getenv
