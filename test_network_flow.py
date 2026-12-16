@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 import urllib3
@@ -37,6 +38,9 @@ from configuration import (
     OJP_2_URL_API,
     OJP_TOKEN,
     OJP_URL_API,
+    REQUEST_TIMEOUT,
+    VERIFY_SSL,
+    ssl_verify,
 )
 from map_nova_to_ojp import test_nova_to_ojp
 from map_nova_to_ojp2 import test_nova_to_ojp2
@@ -88,7 +92,7 @@ def call_ojp_2000(request_body: str) -> tuple[int, str]:
         access_token = OJP_TOKEN
         headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
         # api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_URL_API)
-        api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers)
+        api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
         api_call_response.encoding = api_call_response.apparent_encoding
         return api_call_response.status_code, api_call_response.text
 
@@ -104,7 +108,7 @@ def call_ojp_20(request_body: str) -> tuple[int, str]:
         access_token = OJP_2_TOKEN
         headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
         #        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_2_URL_API)
-        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers)
+        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
         api_call_response.encoding = api_call_response.apparent_encoding
         return api_call_response.status_code, api_call_response.text
 
@@ -123,7 +127,9 @@ class OAuth2Helper:
 
     def __init__(self, url: str, client_id: str, client_secret: str, scope: str):
         """Stores the token endpoint and credentials; no token is fetched yet."""
-        urllib3.disable_warnings()
+        if not VERIFY_SSL:
+            # only suppress the InsecureRequestWarning when TLS verification is explicitly disabled (development)
+            urllib3.disable_warnings()
         self.url = url
         self.client_id = client_id
         self.client_secret = client_secret
@@ -138,7 +144,9 @@ class OAuth2Helper:
         with self._lock:
             if new_token or not self.current_token or time.time() >= self.token_expires_at:
                 data = {'grant_type': 'client_credentials', 'scope': self.scope}
-                access_token_response = requests.post(self.url, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
+                access_token_response = requests.post(
+                    self.url, data=data, verify=ssl_verify(), timeout=REQUEST_TIMEOUT, allow_redirects=False, auth=(self.client_id, self.client_secret)
+                )
                 access_token_response.raise_for_status()
                 token = json.loads(access_token_response.text)
                 self.current_token = token
@@ -192,7 +200,7 @@ def get_nova_client() -> Client:
             fail_on_unknown_attributes=False,
         )
         parser = XmlParser(config)
-        location = NOVA_BASE_URL + NOVA_PREISAUSKUNFT_PATH
+        location = urljoin(NOVA_BASE_URL, NOVA_PREISAUSKUNFT_PATH)
         client = Client.from_service(PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft, location=location, encoding="utf-8")
         client.parser = parser
         _nova_client = client

@@ -8,7 +8,15 @@ import requests
 from xsdata.formats.dataclass.serializers import XmlSerializer
 from xsdata.formats.dataclass.serializers.config import SerializerConfig
 
-from configuration import HTTP_HOST, HTTP_PORT, HTTP_SLUG, HTTPS, OJP_FARE_TOKEN
+from configuration import (
+    HTTP_HOST,
+    HTTP_PORT,
+    HTTP_SLUG,
+    HTTPS,
+    OJP_FARE_TOKEN,
+    REQUEST_TIMEOUT,
+    ssl_verify,
+)
 from map_ojp_to_ojp import map_ojp_trip_result_to_ojp_fare_request, parse_ojp
 from test_create_ojp_request import test_create_ojp_trip_request_simple_3
 
@@ -33,14 +41,14 @@ if __name__ == '__main__':
             headers = {'Authorization': 'Bearer ' + access_token, 'Content-Type': 'application/xml; charset=utf-8'}
 
             ojp_trip_request_xml = serializer.render(ojp_trip_request, ns_map=ns_map)
-            r = requests.post(url, data=ojp_trip_request_xml.encode("utf-8"), headers=headers, verify=False)
+            r = requests.post(url, data=ojp_trip_request_xml.encode("utf-8"), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
             r.encoding = r.apparent_encoding
             print(r.text)
             sleep(1)
             ojp_trip_result = parse_ojp(r.text)
             ojp_fare_request = map_ojp_trip_result_to_ojp_fare_request(ojp_trip_result)
             ojp_fare_request_xml = serializer.render(ojp_fare_request, ns_map=ns_map)
-            r = requests.post(url, data=ojp_fare_request_xml.encode("utf-8"), headers=headers, verify=False)
+            r = requests.post(url, data=ojp_fare_request_xml.encode("utf-8"), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
             r.encoding = r.apparent_encoding
             print(r.text)
         except Exception as e:  # noqa: BLE001
@@ -49,6 +57,6 @@ if __name__ == '__main__':
     # faulty file sent to OJPFare must be handled gracefully
     print("Testing faulty OJPFare request")
     ojp_fare_request_xml = "<xml></xml>"
-    r = requests.post(url, data=ojp_fare_request_xml.encode("utf-8"), headers=headers, verify=False)
+    r = requests.post(url, data=ojp_fare_request_xml.encode("utf-8"), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
     r.encoding = r.apparent_encoding
     print(r.text)

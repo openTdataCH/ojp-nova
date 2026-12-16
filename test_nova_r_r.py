@@ -5,6 +5,7 @@ logging the pretty-printed response."""
 
 import json
 import sys
+from urllib.parse import urljoin
 from xml.dom.minidom import parseString
 
 import requests
@@ -18,6 +19,9 @@ from configuration import (
     NOVA_PREISAUSKUNFT_PATH,
     NOVA_SCOPE,
     NOVA_TOKEN_URL,
+    REQUEST_TIMEOUT,
+    VERIFY_SSL,
+    ssl_verify,
 )
 
 ns_map = {'': 'http://www.siri.org.uk/siri', 'ojp': 'http://www.vdv.de/ojp'}
@@ -30,7 +34,9 @@ class OAuth2Helper:
 
     def __init__(self, client_id: str, client_secret: str, scope: str):
         """Store the NOVA client credentials and scope and initialise the empty token cache."""
-        urllib3.disable_warnings()
+        if not VERIFY_SSL:
+            # only suppress the InsecureRequestWarning when TLS verification is explicitly disabled (development)
+            urllib3.disable_warnings()
         self.client_id = client_id
         self.client_secret = client_secret
         self.scope = scope
@@ -40,7 +46,7 @@ class OAuth2Helper:
         """Return the cached OAuth2 access token, fetching a new one from the NOVA token endpoint if needed."""
         if new_token or not self.current_token:
             data = {'grant_type': 'client_credentials', 'scope': self.scope}
-            access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
+            access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=ssl_verify(), timeout=REQUEST_TIMEOUT, allow_redirects=False, auth=(self.client_id, self.client_secret))
             self.current_token = json.loads(access_token_response.text)
         if self.current_token is None:
             raise ValueError("No token available")
@@ -98,7 +104,7 @@ if __name__ == '__main__':
         "User-Agent": "OJP2NOVA/0.2",
     }
 
-    nova_response = send_nova(NOVA_BASE_URL + NOVA_PREISAUSKUNFT_PATH, headers, nova_request)
+    nova_response = send_nova(urljoin(NOVA_BASE_URL, NOVA_PREISAUSKUNFT_PATH), headers, nova_request)
     if nova_response:
         # serializer_config = SerializerConfig(ignore_default_attributes=True, pretty_print=True)
         # serializer = XmlSerializer(config=serializer_config)

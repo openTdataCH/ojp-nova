@@ -594,11 +594,11 @@ class FareRequestInput(BaseModel):
 
 | Severity | Count | CVSS Range | Status |
 |----------|-------|------------|--------|
-| 🔴 Critical | 2 | 8.1-9.8 | ⚠️ Unfixed |
-| 🟡 High | 3 | 7.5 | ⚠️ Unfixed |
-| 🟡 Medium | 6 | 5.3-6.5 | ⚠️ Unfixed |
-| 🟢 Low | 4 | 4.3-5.3 | ⚠️ Unfixed |
-| **Total** | **15** | - | - |
+| 🔴 Critical | 2 | 8.1-9.8 | ✅ Fixed 2026-12-16 (items 1, 2) |
+| 🟡 High | 3 | 7.5 | ✅ Fixed 2026-12-16 (items 3, 5); item 4 partially (credentials required at startup, channel codes keep documented defaults) |
+| 🟡 Medium | 6 | 5.3-6.5 | Items 8, 10, 11 fixed 2026-12-16; item 9 partially (in-memory min_occurs validation, XXE-safe parsers); items 6 (N/A - machine-to-machine API), 7 (rate limiting) open |
+| 🟢 Low | 4 | 4.3-5.3 | Items 12, 13, 14 fixed 2026-12-16; item 15 partially (covered by size/content-type/XXE fixes) |
+| **Total** | **15** | - | 9 fixed, 2 partial, 1 N/A, 1 open (rate limiting), 2 partial |
 
 ---
 
@@ -740,6 +740,7 @@ def safe_parse_xml(xml_string):
 | Date | Version | Changes |
 |------|---------|---------|
 | 2026-10-17 | 1.0 | Initial security assessment |
+| 2026-12-16 | 1.1 | Fixes applied: TLS verification on by default for all outgoing requests (VERIFY_SSL/SSL_CERT_BUNDLE env, verify=False removed); XXE blocked via defusedxml in OjpVersionParser (+ xsdata parsers already use resolve_entities=False); request size limit (MAX_REQUEST_BYTES -> 413); Content-Type check (415); HTTPS on by default (warn+fallback if no certs); required NOVA env vars checked at startup; security headers middleware; request bodies no longer logged (size only); generic parse-error message to clients; urljoin for URL construction; defusedxml added to requirements/pyproject. Open: rate limiting (item 7). |
 
 ---
 

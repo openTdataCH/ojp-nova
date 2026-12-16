@@ -84,11 +84,28 @@ class NoNovaResponseError(ApiError):
 class OjpRequestParseError(ApiError):
     def __init__(self, cause: Exception | None = None) -> None:
         self.cause = cause
-        self.message = f"Failed to parse OJP request: '{cause}'"
+        # generic message for the client (no internal details); the cause is logged internally
+        self.message = "Failed to parse OJP request: the payload is not well-formed XML."
         super().__init__(self.message, 400)
 
     def log_error(self) -> None:
         self.logger.warning(self.message + ": " + str(self.cause))
+
+
+class PayloadTooLargeError(ApiError):
+    def __init__(self, message: str = "The request payload is too large.") -> None:
+        super().__init__(message, 413)
+
+    def log_error(self) -> None:
+        self.logger.warning(self.message)
+
+
+class UnsupportedMediaTypeError(ApiError):
+    def __init__(self, message: str = "Unsupported Media Type. Expected application/xml.") -> None:
+        super().__init__(message, 415)
+
+    def log_error(self) -> None:
+        self.logger.warning(self.message)
 
 
 class MessageErrorResponseContentProvider(ErrorResponseContentProvider):

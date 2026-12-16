@@ -53,9 +53,36 @@ XML_LOG_DIR = getenv("XML_LOG_DIR", "generated")
 VALIDATE_NOVA_REQUEST = getenv("VALIDATE_NOVA_REQUEST", "true").lower() in _enabled_values
 
 DIDOK_PERMALINK = "https://opentransportdata.swiss/de/dataset/service-points-full/permalink"
-HTTPS = False
-SSL_KEYFILE = ''
-SSL_CERTFILE = ''
+
+# Security settings. HTTPS is ON by default; set HTTPS=false only for local development.
+# If HTTPS is enabled but no certificates are configured, the servers log a warning and fall back to plain HTTP.
+HTTPS = getenv("HTTPS", "true").lower() in _enabled_values
+SSL_KEYFILE = getenv("SSL_KEYFILE", "")
+SSL_CERTFILE = getenv("SSL_CERTFILE", "")
+
+# TLS verification for outgoing requests (NOVA token endpoint, OJP backends). Enabled by default;
+# set VERIFY_SSL=false only for local development against self-signed certificates.
+VERIFY_SSL = getenv("VERIFY_SSL", "true").lower() in _enabled_values
+SSL_CERT_BUNDLE = getenv("SSL_CERT_BUNDLE") or None  # optional custom CA bundle used when verifying
+REQUEST_TIMEOUT = int(getenv("REQUEST_TIMEOUT", "30"))  # seconds, applied to all outgoing HTTP requests
+MAX_REQUEST_BYTES = int(getenv("MAX_REQUEST_BYTES", str(10 * 1024 * 1024)))  # request body size limit (DoS protection)
+
+# Connection settings that must come from the environment - there are no silent defaults for these.
+REQUIRED_ENV_VARS = ["NOVA_TOKEN_URL", "NOVA_CLIENT_ID", "NOVA_CLIENT_SECRET"]
+
+
+def ssl_verify() -> bool | str:
+    """Returns the value for the requests library's verify= parameter: the CA bundle path if configured, else VERIFY_SSL."""
+    if VERIFY_SSL and SSL_CERT_BUNDLE:
+        return SSL_CERT_BUNDLE
+    return VERIFY_SSL
+
+
+def missing_required_env_vars() -> list[str]:
+    """Returns the names of required environment variables that are not set (used for the startup check)."""
+    return [name for name in REQUIRED_ENV_VARS if not getenv(name)]
+
+
 HTTP_HOST = '127.0.0.1'
 HTTP_PORT: str | int = 8000
 HTTP_PORT_OJPFARE: str | int = 8081

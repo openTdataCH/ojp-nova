@@ -38,14 +38,14 @@ class FareServiceOjp1(OjpFareService):
         Processes a validated ojp1 fare request: queries NOVA and maps the reply to OJP.
         """
         self.logger.debug(
-            "Fare request - about to query NOVA: " + str(ojp_fare_request)
+            "Fare request received - about to query NOVA."
         )
         nova_response = test_nova_request_reply(ojp_fare_request)
         ojp_fare_delivery = map_nova_reply_to_ojp_fare_delivery(nova_response)
         if ojp_fare_delivery is None:
             raise InvalidNovaResponseError()
         self.logger.debug(
-            "Workable NOVA response put into OJP: " + str(ojp_fare_delivery)
+            "Workable NOVA response put into OJP."
         )
         return _create_response(ojp_fare_delivery)
 
