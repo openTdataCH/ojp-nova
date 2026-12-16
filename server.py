@@ -6,6 +6,8 @@ from fastapi import FastAPI, Request, Response
 from starlette.middleware.cors import CORSMiddleware
 
 import app_logging
+from api.common import nova_token_lifespan
+from api.errors import ApiError, ErrorHandler, MessageErrorResponseContentProvider
 from api.ojp1 import FareServiceOjp1
 from api.ojp2 import FareServiceOjp2
 from api.versions import OjpVersionParser
@@ -22,7 +24,7 @@ from configuration import (
 
 app_logging.setup_logging()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="ojp-fare API for OJP1 and OJP2")
+app = FastAPI(title="ojp-fare API for OJP1 and OJP2", lifespan=nova_token_lifespan)
 
 fare_service1 = FareServiceOjp1()
 fare_service2 = FareServiceOjp2()
@@ -64,7 +66,11 @@ async def post_request(fastapi_req: Request) -> Response:
     body = await fastapi_req.body()
     logger.debug("Received request: " + str(body))
 
-    version = version_parser.parse_version(body.decode("utf-8"))
+    try:
+        version = version_parser.parse_version(body.decode("utf-8"))
+    except ApiError as error:
+        # the version is unknown, so no version specific OJP error response can be built
+        return ErrorHandler(MessageErrorResponseContentProvider()).handle_error(error)
     logger.debug("Received version: " + str(version))
     if version == "1.0":
         return fare_service1.handle_request(body)

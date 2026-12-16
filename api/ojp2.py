@@ -1,15 +1,12 @@
 import datetime
-import logging
 
 from fastapi import Response
 from xsdata.models.datatype import XmlDateTime
 
 from api.common import OjpFareService, ns_map, serializer
 from api.errors import (
-    ApiError,
     ErrorHandler,
     ErrorResponseContentProvider,
-    InvalidOjpRequestError,
     OjpRequestParseError,
 )
 from map_nova_to_ojp2 import map_nova_reply_to_ojp_fare_delivery
@@ -24,64 +21,41 @@ from ojp2 import (
     ServiceDelivery,
     ServiceDeliveryStructure,
 )
-from support import OJPError
 from test_network_flow import call_ojp_20, test_nova_request_reply_for_ojp2
 
 
 class FareServiceOjp2(OjpFareService):
-    def __init__(self, *args, **kwargs) -> None:
-        self.logger = logging.getLogger(__name__)
-        super().__init__(*args, **kwargs)
-
-    def handle_request(self, body: bytes) -> Response:
-        """
-        Handles an ojp2 request.
-        """
-        error_handler = ErrorHandler(ErrorResponseContentProviderOjp2())
+    def parse_request(self, body: bytes) -> Ojp:
         try:
-            ojp_fare_request = _parse_request(body)
-            _validate_request(ojp_fare_request)
-            self.logger.debug("Request passed validation: " + str(ojp_fare_request))
+            return parse_ojp2(body.decode("utf-8"))
+        except Exception as e:
+            raise OjpRequestParseError(cause=e)
 
-            if ojp_fare_request.ojprequest.service_request.ojpfare_request:
-                self.logger.debug(
-                    "Fare request - about to query NOVA: " + str(ojp_fare_request)
-                )
-                nova_response = test_nova_request_reply_for_ojp2(ojp_fare_request)
-                ojp_fare_delivery = map_nova_reply_to_ojp_fare_delivery(nova_response)
-                self.logger.debug(
-                    "Workable NOVA response put into OJP: " + str(ojp_fare_delivery)
-                )
-                return _create_response(ojp_fare_delivery)
-            else:
-                self.logger.debug(
-                    "OJP request - returning the call to the OJP server:"
-                    + str(body.decode("utf-8"))
-                )
-                s, r = call_ojp_20(body.decode("utf-8"))
-                return Response(
-                    r, media_type="application/xml; charset=utf-8", status_code=s
-                )
+    def create_error_handler(self) -> ErrorHandler:
+        return ErrorHandler(ErrorResponseContentProviderOjp2())
 
-        except OJPError as error:
-            return error_handler.handle_error(InvalidOjpRequestError(message=str(error)))
-        except ApiError as error:
-            return error_handler.handle_error(error)
+    def process_fare_request(self, ojp_fare_request: Ojp) -> Response:
+        """
+        Processes a validated ojp2 fare request: queries NOVA and maps the reply to OJP.
+        """
+        self.logger.debug(
+            "Fare request - about to query NOVA: " + str(ojp_fare_request)
+        )
+        nova_response = test_nova_request_reply_for_ojp2(ojp_fare_request)
+        ojp_fare_delivery = map_nova_reply_to_ojp_fare_delivery(nova_response)
+        self.logger.debug(
+            "Workable NOVA response put into OJP: " + str(ojp_fare_delivery)
+        )
+        return _create_response(ojp_fare_delivery)
 
-
-def _validate_request(ojp_fare_request: Ojp):
-    if ojp_fare_request.ojprequest is None:
-        raise InvalidOjpRequestError(message="missing Element OJPRequest.")
-
-    if ojp_fare_request.ojprequest.service_request.ojpfare_request is None:
-        raise InvalidOjpRequestError()
-
-
-def _parse_request(body: bytes) -> Ojp:
-    try:
-        return parse_ojp2(body.decode("utf-8"))
-    except Exception as e:
-        raise OjpRequestParseError(cause=e)
+    def forward_request(self, body: bytes) -> Response:
+        """
+        Forwards a non-fare ojp2 request to the OJP server.
+        """
+        s, r = call_ojp_20(body.decode("utf-8"))
+        return Response(
+            r, media_type="application/xml; charset=utf-8", status_code=s
+        )
 
 
 def _create_response(ojp_fare_delivery: OjpfareDelivery) -> Response:

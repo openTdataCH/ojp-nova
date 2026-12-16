@@ -4,6 +4,8 @@ import argparse
 import json
 import logging
 import sys
+import threading
+import time
 import traceback
 from typing import Any, Optional, Tuple
 
@@ -101,6 +103,9 @@ def call_ojp_20(request_body: str) -> tuple[int, str]:
 class OAuth2Helper:
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
+    # refresh the token slightly before it actually expires
+    EXPIRY_MARGIN_SECONDS = 30
+
     def __init__(self, url: str, client_id: str, client_secret: str, scope: str):
         urllib3.disable_warnings()
         self.url = url
@@ -108,41 +113,74 @@ class OAuth2Helper:
         self.client_secret = client_secret
         self.scope = scope
         self.current_token = None
+        self.token_expires_at = 0.0
+        self._lock = threading.Lock()
 
     def get_token(self, new_token: bool = False) -> Any:
-        if new_token or not self.current_token:
-            data = {'grant_type': 'client_credentials', 'scope': self.scope}
-            access_token_response = requests.post(self.url, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
-            self.current_token = json.loads(access_token_response.text)
-        if self.current_token is None:
-            return None
-        return self.current_token['access_token']
+        with self._lock:
+            if new_token or not self.current_token or time.time() >= self.token_expires_at:
+                data = {'grant_type': 'client_credentials', 'scope': self.scope}
+                access_token_response = requests.post(self.url, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
+                access_token_response.raise_for_status()
+                token = json.loads(access_token_response.text)
+                self.current_token = token
+                if token is not None:
+                    expires_in = token.get('expires_in')
+                    if expires_in is not None:
+                        self.token_expires_at = time.time() + float(expires_in) - self.EXPIRY_MARGIN_SECONDS
+                    else:
+                        # unknown lifetime: keep the token until NOVA rejects it (401)
+                        self.token_expires_at = float('inf')
+            if self.current_token is None:
+                return None
+            return self.current_token['access_token']
+
+
+_nova_oauth_helper: OAuth2Helper | None = None
+
+
+def get_nova_oauth_helper() -> OAuth2Helper:
+    """
+    Returns the shared OAuth2Helper for NOVA. The token is fetched once (at startup or on first
+    use) and afterwards only again when it has expired or was rejected by NOVA with a 401.
+    """
+    global _nova_oauth_helper
+    if _nova_oauth_helper is None:
+        _nova_oauth_helper = OAuth2Helper(NOVA_TOKEN_URL, client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
+    return _nova_oauth_helper
+
+
+def warm_nova_token() -> None:
+    """
+    Fetches a fresh NOVA access token. Intended to be called once at server startup; later
+    refreshes happen only when the token expired or NOVA answered 401.
+    """
+    get_nova_oauth_helper().get_token(new_token=True)
+
+
+_nova_client: Client | None = None
 
 
 def get_nova_client() -> Client:
-    # TODO: It might be more elegant to cache this client in some way, but we would need to handle the expiry of the token
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    oauth_helper.get_token()
+    # the client holds no token itself (the token goes into the headers of each request), so it can be cached
+    global _nova_client
+    if _nova_client is None:
+        config = ParserConfig(
+            base_url=None,
+            process_xinclude=False,
+            fail_on_unknown_properties=False,
+            fail_on_unknown_attributes=False,
+        )
+        parser = XmlParser(config)
+        location = NOVA_BASE_URL + NOVA_PREISAUSKUNFT_PATH
+        client = Client.from_service(PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft, location=location, encoding="utf-8")
+        client.parser = parser
+        _nova_client = client
+    return _nova_client
 
-    config = ParserConfig(
-        base_url=None,
-        process_xinclude=False,
-        fail_on_unknown_properties=False,
-        fail_on_unknown_attributes=False,
-    )
-    parser = XmlParser(config)
-    location = NOVA_BASE_URL + NOVA_PREISAUSKUNFT_PATH
-    client = Client.from_service(PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft, location=location, encoding="utf-8")
-    client.parser = parser
 
-    return client
-
-
-def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    access_token = oauth_helper.get_token()
+def _send_nova_request_with_token(nova_request: Any, access_token: str) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
     headers = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
-    nova_request = test_ojp_fare_request_to_nova_request(ojp)
     nova_client = get_nova_client()
     nova_response: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None = nova_client.send(nova_request, headers=headers)
     if nova_response is None:
@@ -151,17 +189,26 @@ def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14Erst
     return nova_response
 
 
+def _call_nova(nova_request: Any) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
+    oauth_helper = get_nova_oauth_helper()
+    try:
+        return _send_nova_request_with_token(nova_request, oauth_helper.get_token())
+    except requests.HTTPError as error:
+        # the xsdata transport raises HTTPError for every status except 200/500; a 401 means the token timed out
+        if error.response is not None and error.response.status_code == 401:
+            logger.info("NOVA rejected the access token (401) - fetching a new token and retrying once.")
+            return _send_nova_request_with_token(nova_request, oauth_helper.get_token(new_token=True))
+        raise
+
+
+def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
+    nova_request = test_ojp_fare_request_to_nova_request(ojp)
+    return _call_nova(nova_request)
+
+
 def test_nova_request_reply_for_ojp2(ojp: Ojp2) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    access_token = oauth_helper.get_token()
-    headers = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
     nova_request = test_ojp2_fare_request_to_nova_request(ojp)
-    nova_client = get_nova_client()
-    nova_response: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput = nova_client.send(nova_request, headers=headers)
-    if nova_response is None:
-        raise NoNovaResponseError()
-    xml_logger.log_object_as_xml('nova_response.xml', nova_response)
-    return nova_response
+    return _call_nova(nova_request)
 
 
 def check_configuration() -> None:

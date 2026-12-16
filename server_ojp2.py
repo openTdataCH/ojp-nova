@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, Response
 from starlette.middleware.cors import CORSMiddleware
 
 import app_logging
+from api.common import nova_token_lifespan
 from api.ojp2 import FareServiceOjp2
 from configuration import (
     HTTP_HOST,
@@ -20,7 +21,7 @@ from configuration import (
 
 app_logging.setup_logging()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="ojp-fare API for OJP2")
+app = FastAPI(title="ojp-fare API for OJP2", lifespan=nova_token_lifespan)
 
 fare_service = FareServiceOjp2()
 
