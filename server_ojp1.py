@@ -33,17 +33,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get(LIVENESS_PATH, tags=["Health"])
 
-async def liveness(fastapi_req: Request):
+@app.get(LIVENESS_PATH, tags=["Health"])
+async def liveness(fastapi_req: Request) -> Response:
     """
     Implements liveness probe.
     """
     logger.debug("Received liveness probe request: " + str(fastapi_req))
     return Response("Liveness: OK", media_type="text/plain; charset=utf-8")
 
+
 @app.get(READINESS_PATH, tags=["Health"])
-async def readiness(fastapi_req: Request):
+async def readiness(fastapi_req: Request) -> Response:
     """
     Implements readiness probe.
     """
@@ -51,7 +52,7 @@ async def readiness(fastapi_req: Request):
     return Response("Readiness: OK", media_type="text/plain; charset=utf-8")
 
 
-@app.post("/" + HTTP_SLUG, tags=["Open Journey Planner"])  # type: ignore[untyped-decorator]
+@app.post("/" + HTTP_SLUG, tags=["Open Journey Planner"])
 async def post_request(fastapi_req: Request) -> Response:
     """
     Handles OjpFare requests: for ojp1 only.
@@ -65,6 +66,6 @@ if __name__ == "__main__":
     import uvicorn
 
     if HTTPS:
-        uvicorn.run(app, host=HTTP_HOST, port=HTTP_PORT, ssl_keyfile=SSL_KEYFILE, ssl_certfile=SSL_CERTFILE)
+        uvicorn.run(app, host=HTTP_HOST, port=int(HTTP_PORT), ssl_keyfile=SSL_KEYFILE, ssl_certfile=SSL_CERTFILE)
     else:
-        uvicorn.run(app, host=HTTP_HOST, port=HTTP_PORT)
+        uvicorn.run(app, host=HTTP_HOST, port=int(HTTP_PORT))

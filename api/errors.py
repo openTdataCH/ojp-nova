@@ -6,20 +6,20 @@ from fastapi import Response
 
 
 class ApiError(Exception, ABC):
-    def __init__(self, message="An unspecific error occurred.", status_code=500):
+    def __init__(self, message: str = "An unspecific error occurred.", status_code: int = 500) -> None:
         self.message = message
         self.status_code = status_code
         self.logger = logging.getLogger(__name__)
         super().__init__(self.message)
 
     @abstractmethod
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.warning(self.message)
 
-    def get_message(self):
+    def get_message(self) -> str:
         return self.message
 
-    def get_status_code(self):
+    def get_status_code(self) -> int:
         return self.status_code
 
 
@@ -33,7 +33,7 @@ class ErrorResponseContentProvider(ABC):
 
 
 class ErrorHandler:
-    def __init__(self, response_provider: ErrorResponseContentProvider):
+    def __init__(self, response_provider: ErrorResponseContentProvider) -> None:
         self.response_provider = response_provider
         self.logger = logging.getLogger(__name__)
 
@@ -50,44 +50,44 @@ class ErrorHandler:
 
 
 class InternalServerError(ApiError):
-    def __init__(self, message="An internal server error occurred."):
+    def __init__(self, message: str = "An internal server error occurred.") -> None:
         super().__init__(message)
 
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.error(self.message)
 
 
 class InvalidNovaResponseError(ApiError):
-    def __init__(self, message="There was no valid NOVA response."):
+    def __init__(self, message: str = "There was no valid NOVA response.") -> None:
         super().__init__(message, 400)
 
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.warning(self.message)
 
 
 class InvalidOjpRequestError(ApiError):
-    def __init__(self, message="There was no (valid) OJP request."):
+    def __init__(self, message: str = "There was no (valid) OJP request.") -> None:
         super().__init__(message, 400)
 
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.warning(self.message)
 
 
 class NoNovaResponseError(ApiError):
-    def __init__(self, message="There was no NOVA response."):
+    def __init__(self, message: str = "There was no NOVA response.") -> None:
         super().__init__(message)
 
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.warning(self.message)
 
 
 class OjpRequestParseError(ApiError):
-    def __init__(self, cause: Exception = None):
+    def __init__(self, cause: Exception | None = None) -> None:
         self.cause = cause
         self.message = f"Failed to parse OJP request: '{cause}'"
         super().__init__(self.message, 400)
 
-    def log_error(self):
+    def log_error(self) -> None:
         self.logger.warning(self.message + ": " + str(self.cause))
 
 
@@ -99,18 +99,16 @@ class MessageErrorResponseContentProvider(ErrorResponseContentProvider):
 class ErrorHandlerTest(unittest.TestCase):
     logger = logging.getLogger(__name__)
 
-    def test_ojp1_WHEN_internal_server_error_EXPECT_error_response(self):
+    def test_ojp1_WHEN_internal_server_error_EXPECT_error_response(self) -> None:
         self._catch_internal_server_error(MessageErrorResponseContentProvider())
 
-    def test_ojp2_WHEN_internal_server_EXPECT_error_response(self):
+    def test_ojp2_WHEN_internal_server_EXPECT_error_response(self) -> None:
         self._catch_internal_server_error(MessageErrorResponseContentProvider())
 
-    def test_ojp1_WHEN_api_error_EXPECT_error_response(self):
+    def test_ojp1_WHEN_api_error_EXPECT_error_response(self) -> None:
         self._catch_api_error(MessageErrorResponseContentProvider())
 
-    def _catch_internal_server_error(
-        self, error_response_provider: ErrorResponseContentProvider
-    ):
+    def _catch_internal_server_error(self, error_response_provider: ErrorResponseContentProvider) -> None:
         # prepare test case
         error_handler = ErrorHandler(error_response_provider)
         self.assertIsNotNone(error_handler)
@@ -126,7 +124,7 @@ class ErrorHandlerTest(unittest.TestCase):
             # assert expectations
             self.assertIsNotNone(response)
 
-    def _catch_api_error(self, error_response_provider: ErrorResponseContentProvider):
+    def _catch_api_error(self, error_response_provider: ErrorResponseContentProvider) -> None:
         # prepare test case
         error_handler = ErrorHandler(error_response_provider)
         self.assertIsNotNone(error_handler)
@@ -141,6 +139,7 @@ class ErrorHandlerTest(unittest.TestCase):
 
             # assert expectations
             self.assertIsNotNone(response)
+
 
 if __name__ == "__main__":
     unittest.main()

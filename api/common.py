@@ -2,7 +2,7 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, ClassVar
 
 from fastapi import FastAPI, Response
 from xsdata.formats.dataclass.serializers import XmlSerializer
@@ -14,11 +14,9 @@ from test_network_flow import warm_nova_token
 
 
 class SerializerUtil:
-    ns_map = {"": "https://www.siri.org.uk/siri", "ojp": "https://www.vdv.de/ojp"}
-    _serializer_config = SerializerConfig(
-        ignore_default_attributes=True, pretty_print=True
-    )
-    serializer = XmlSerializer(config=_serializer_config)
+    ns_map: ClassVar[dict[str, str]] = {"": "https://www.siri.org.uk/siri", "ojp": "https://www.vdv.de/ojp"}
+    _serializer_config: ClassVar[SerializerConfig] = SerializerConfig(ignore_default_attributes=True, pretty_print=True)
+    serializer: ClassVar[XmlSerializer] = XmlSerializer(config=_serializer_config)
 
 
 ns_map = {"": "https://www.siri.org.uk/siri", "ojp": "https://www.vdv.de/ojp"}
@@ -72,7 +70,7 @@ def validate_request(ojp_fare_request: Any) -> None:
 
 
 class OjpFareService(ABC):
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.logger = logging.getLogger(__name__)
 
@@ -112,10 +110,7 @@ class OjpFareService(ABC):
                 validate_request(ojp_request)
                 self.logger.debug("Request passed validation: " + str(ojp_request))
                 return self.process_fare_request(ojp_request)
-            self.logger.debug(
-                "Not a fare request - forwarding the call to the OJP server: "
-                + str(body.decode("utf-8"))
-            )
+            self.logger.debug("Not a fare request - forwarding the call to the OJP server: " + str(body.decode("utf-8")))
             return self.forward_request(body)
         except OJPError as error:
             return error_handler.handle_error(InvalidOjpRequestError(message=str(error)))
