@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""Convert an OJP 1.0 trip response into OJP 1.0 OJPFare requests (OJP1->OJP1 hop).
+
+Takes the OJPTripDelivery of an OJP 1.0 trip response and builds one OJPFareRequest
+per trip result, after replacing quay-level stops by their commercial parent stops.
+"""
 
 from datetime import UTC, datetime
 
@@ -31,11 +36,17 @@ config = ParserConfig(
 
 
 def parse_ojp(body: str) -> Ojp:
+    """Parse an OJP 1.0 XML string into the generated Ojp dataclass using the module-level parser config."""
     parser = XmlParser(config)
     return parser.from_string(body, Ojp)
 
 
 def map_to_individual_ojpfarerequest(trip: TripStructure, now: XmlDateTime, fare_params: FareParamStructure) -> OjpfareRequest:
+    """Wrap a single TripStructure into an OjpfareRequest.
+
+    Uses the given fare params, or builds default ones (adult traveller, optionally
+    with HTA depending on USE_HTA) when fare_params is None.
+    """
     if fare_params is None:
         travellers = []
         if USE_HTA:
@@ -85,6 +96,10 @@ def map_to_individual_ojpfarerequest(trip: TripStructure, now: XmlDateTime, fare
 
 
 def preprocess_stops_to_commercial_stops(delivery: OjptripDeliveryStructure) -> OjptripDeliveryStructure:
+    """Replace quay-level stop point refs in the trip delivery by their commercial parent stops.
+
+    Also skips legs that NOVA cannot price (demand-responsive, coaches, car transport).
+    """
     # prepocessing every StopPointRef is replaced with the highest level of parent for the processing in fares
     # parse context and create a dictionary of the highest parent
     parent = {}
@@ -126,6 +141,7 @@ def preprocess_stops_to_commercial_stops(delivery: OjptripDeliveryStructure) -> 
 
 
 def map_ojp_trip_result_to_ojp_fare_request(ojp: Ojp, fare_params: FareParamStructure | None = None) -> Ojp | None:
+    """Build an OJP 1.0 fare request with one OjpfareRequest per trip result of the (single) trip delivery."""
     if (
         ojp.ojpresponse is None
         or ojp.ojpresponse.service_delivery is None

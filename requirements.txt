@@ -6,6 +6,7 @@
 # Make sure dependencies are in sync with pyproject.toml.
 xsdata[cli,lxml,soap]~=26.10
 requests~=2.34.2
+defusedxml~=0.7.1
 fastapi[standard]
 uvicorn~=0.54.0
 urllib3~=2.8.0

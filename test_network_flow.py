@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
+"""
+Network flow between the OJP server and NOVA, shared by the API services and the test harness.
+
+Contains: calls to the OJP 2000/20 backends (forwarding), the OAuth2Helper plus the cached NOVA
+token/client used to call the NOVA Preisauskunft service, and the test runner (main) that replays
+the input/ trip request files end to end. The API layer (api/) imports test_nova_request_reply* from here.
+"""
 
 import argparse
 import json
 import logging
 import sys
+import threading
+import time
 import traceback
-from typing import Any, Optional, Tuple
+from typing import Any
+from urllib.parse import urljoin
 
 import requests
 import urllib3
@@ -28,6 +38,9 @@ from configuration import (
     OJP_2_URL_API,
     OJP_TOKEN,
     OJP_URL_API,
+    REQUEST_TIMEOUT,
+    VERIFY_SSL,
+    ssl_verify,
 )
 from map_nova_to_ojp import test_nova_to_ojp
 from map_nova_to_ojp2 import test_nova_to_ojp2
@@ -41,8 +54,10 @@ from map_ojp_to_ojp import (
     map_ojp_trip_result_to_ojp_fare_request,  # , map_ojp_trip_result_to_ojp_refine_request
     parse_ojp,
 )
-from nova import (
+from nova.preis_auskunft_service_port_type_soapv14_erstelle_preis_auskunft import (
     PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft,
+)
+from nova.preis_auskunft_service_port_type_soapv14_erstelle_preis_auskunft_output import (
     PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput,
 )
 from ojp import (
@@ -50,19 +65,19 @@ from ojp import (
     FareParamStructure,
     FarePassengerStructure,
     Ojp,
-    OjpfareDelivery,
     PassengerCategoryEnumeration,
 )
 from ojp2 import (
     EntitlementProductListStructure,
     EntitlementProductStructure,
     FareClassEnumeration,
-    PassengerCategoryEnumeration,
 )
 from ojp2 import FareAuthorityRefStructure as FareAuthorityRefStructure2
 from ojp2 import FareParamStructure as FareParamStructure2
 from ojp2 import FarePassengerStructure as FarePassengerStructure2
 from ojp2 import Ojp as Ojp2
+from ojp2 import PassengerCategoryEnumeration as PassengerCategoryEnumeration2
+from ojp2.fare_authority_ref import FareAuthorityRef as FareAuthorityRef2
 from support import OJPError, inject_departure_datetime, is_version_2_0
 
 logger = logging.getLogger(__name__)
@@ -71,11 +86,13 @@ ns_map = {'': 'http://www.siri.org.uk/siri', 'ojp': 'http://www.vdv.de/ojp'}
 
 
 def call_ojp_2000(request_body: str) -> tuple[int, str]:
+    """POSTs a raw OJP 1.0 request to the OJP 2000 backend (Bearer OJP_TOKEN) and returns (status, body).
+    Used to forward non-fare requests and to fetch trip deliveries in the test flow."""
     try:
         access_token = OJP_TOKEN
-        headers = {'Authorization': 'Bearer ' + access_token, 'Content-Type': 'application/xml; charset=utf-8' }
-        #api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_URL_API)
-        api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers)
+        headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
+        # api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_URL_API)
+        api_call_response = requests.post(OJP_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
         api_call_response.encoding = api_call_response.apparent_encoding
         return api_call_response.status_code, api_call_response.text
 
@@ -85,11 +102,13 @@ def call_ojp_2000(request_body: str) -> tuple[int, str]:
 
 
 def call_ojp_20(request_body: str) -> tuple[int, str]:
+    """POSTs a raw OJP 2.0 request to the OJP 20 backend (Bearer OJP_2_TOKEN) and returns (status, body).
+    Used to forward non-fare requests and to fetch trip deliveries in the test flow."""
     try:
         access_token = OJP_2_TOKEN
-        headers = {'Authorization': 'Bearer ' + access_token, 'Content-Type': 'application/xml; charset=utf-8' }
-#        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_2_URL_API)
-        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers)
+        headers = {'Authorization': 'Bearer ' + (access_token or ""), 'Content-Type': 'application/xml; charset=utf-8'}
+        #        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=VERIFY_OJP_2_URL_API)
+        api_call_response = requests.post(OJP_2_URL_API, data=request_body.encode('utf-8'), headers=headers, verify=ssl_verify(), timeout=REQUEST_TIMEOUT)
         api_call_response.encoding = api_call_response.apparent_encoding
         return api_call_response.status_code, api_call_response.text
 
@@ -99,50 +118,98 @@ def call_ojp_20(request_body: str) -> tuple[int, str]:
 
 
 class OAuth2Helper:
+    """OAuth2 client-credentials helper for the NOVA token endpoint; caches the token and its expiry."""
+
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
+    # refresh the token slightly before it actually expires
+    EXPIRY_MARGIN_SECONDS = 30
+
     def __init__(self, url: str, client_id: str, client_secret: str, scope: str):
-        urllib3.disable_warnings()
+        """Stores the token endpoint and credentials; no token is fetched yet."""
+        if not VERIFY_SSL:
+            # only suppress the InsecureRequestWarning when TLS verification is explicitly disabled (development)
+            urllib3.disable_warnings()
         self.url = url
         self.client_id = client_id
         self.client_secret = client_secret
         self.scope = scope
         self.current_token = None
+        self.token_expires_at = 0.0
+        self._lock = threading.Lock()
 
     def get_token(self, new_token: bool = False) -> Any:
-        if new_token or not self.current_token:
-            data = {'grant_type': 'client_credentials', 'scope': self.scope}
-            access_token_response = requests.post(self.url, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
-            self.current_token = json.loads(access_token_response.text)
-        if self.current_token is None:
-            return None
-        return self.current_token['access_token']
+        """Returns the cached access token; fetches a new one when forced, when none is cached yet,
+        or when the cached one has expired (expires_in minus a safety margin)."""
+        with self._lock:
+            if new_token or not self.current_token or time.time() >= self.token_expires_at:
+                data = {'grant_type': 'client_credentials', 'scope': self.scope}
+                access_token_response = requests.post(
+                    self.url, data=data, verify=ssl_verify(), timeout=REQUEST_TIMEOUT, allow_redirects=False, auth=(self.client_id, self.client_secret)
+                )
+                access_token_response.raise_for_status()
+                token = json.loads(access_token_response.text)
+                self.current_token = token
+                if token is not None:
+                    expires_in = token.get('expires_in')
+                    if expires_in is not None:
+                        self.token_expires_at = time.time() + float(expires_in) - self.EXPIRY_MARGIN_SECONDS
+                    else:
+                        # unknown lifetime: keep the token until NOVA rejects it (401)
+                        self.token_expires_at = float('inf')
+            if self.current_token is None:
+                return None
+            return self.current_token['access_token']
+
+
+_nova_oauth_helper: OAuth2Helper | None = None
+
+
+def get_nova_oauth_helper() -> OAuth2Helper:
+    """
+    Returns the shared OAuth2Helper for NOVA. The token is fetched once (at startup or on first
+    use) and afterwards only again when it has expired or was rejected by NOVA with a 401.
+    """
+    global _nova_oauth_helper
+    if _nova_oauth_helper is None:
+        _nova_oauth_helper = OAuth2Helper(NOVA_TOKEN_URL or "", client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
+    return _nova_oauth_helper
+
+
+def warm_nova_token() -> None:
+    """
+    Fetches a fresh NOVA access token. Intended to be called once at server startup; later
+    refreshes happen only when the token expired or NOVA answered 401.
+    """
+    get_nova_oauth_helper().get_token(new_token=True)
+
+
+_nova_client: Client | None = None
 
 
 def get_nova_client() -> Client:
-    # TODO: It might be more elegant to cache this client in some way, but we would need to handle the expiry of the token
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    oauth_helper.get_token()
+    """Returns the cached xsdata SOAP client for the NOVA Preisauskunft service (built once).
+    The client holds no token itself (the token goes into the headers of each request), so caching is safe."""
+    # the client holds no token itself (the token goes into the headers of each request), so it can be cached
+    global _nova_client
+    if _nova_client is None:
+        config = ParserConfig(
+            base_url=None,
+            process_xinclude=False,
+            fail_on_unknown_properties=False,
+            fail_on_unknown_attributes=False,
+        )
+        parser = XmlParser(config)
+        location = urljoin(NOVA_BASE_URL, NOVA_PREISAUSKUNFT_PATH)
+        client = Client.from_service(PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft, location=location, encoding="utf-8")
+        client.parser = parser
+        _nova_client = client
+    return _nova_client
 
-    config = ParserConfig(
-        base_url=None,
-        process_xinclude=False,
-        fail_on_unknown_properties=False,
-        fail_on_unknown_attributes=False,
-    )
-    parser = XmlParser(config)
-    location = NOVA_BASE_URL + NOVA_PREISAUSKUNFT_PATH
-    client = Client.from_service(PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunft, location=location, encoding="utf-8")
-    client.parser = parser
 
-    return client
-
-
-def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    access_token = oauth_helper.get_token()
+def _send_nova_request_with_token(nova_request: Any, access_token: str) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Sends a NOVA Preisauskunft request with the given bearer token; raises NoNovaResponseError on empty reply."""
     headers = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
-    nova_request = test_ojp_fare_request_to_nova_request(ojp)
     nova_client = get_nova_client()
     nova_response: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None = nova_client.send(nova_request, headers=headers)
     if nova_response is None:
@@ -151,21 +218,35 @@ def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14Erst
     return nova_response
 
 
-def test_nova_request_reply_for_ojp2(ojp: Ojp2) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput | None:
-    oauth_helper = OAuth2Helper(NOVA_TOKEN_URL,client_id=NOVA_CLIENT_ID or "", client_secret=NOVA_CLIENT_SECRET or "", scope=NOVA_SCOPE or "")
-    access_token = oauth_helper.get_token()
-    headers = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
+def _call_nova(nova_request: Any) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Sends a NOVA request with the cached token; on a 401 (token timed out) fetches a fresh token
+    and retries exactly once. Other HTTP errors propagate."""
+    oauth_helper = get_nova_oauth_helper()
+    try:
+        return _send_nova_request_with_token(nova_request, oauth_helper.get_token())
+    except requests.HTTPError as error:
+        # the xsdata transport raises HTTPError for every status except 200/500; a 401 means the token timed out
+        if error.response is not None and error.response.status_code == 401:
+            logger.info("NOVA rejected the access token (401) - fetching a new token and retrying once.")
+            return _send_nova_request_with_token(nova_request, oauth_helper.get_token(new_token=True))
+        raise
+
+
+def test_nova_request_reply(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Maps an OJP 1.0 fare request to a NOVA request and sends it (used by the OJP1 API service)."""
+    nova_request = test_ojp_fare_request_to_nova_request(ojp)
+    return _call_nova(nova_request)
+
+
+def test_nova_request_reply_for_ojp2(ojp: Ojp2) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput:
+    """Maps an OJP 2.0 fare request to a NOVA request and sends it (used by the OJP2 API service)."""
     nova_request = test_ojp2_fare_request_to_nova_request(ojp)
-    nova_client = get_nova_client()
-    nova_response: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput = nova_client.send(nova_request, headers=headers)
-    if nova_response is None:
-        raise NoNovaResponseError()
-    xml_logger.log_object_as_xml('nova_response.xml', nova_response)
-    return nova_response
+    return _call_nova(nova_request)
 
 
 def check_configuration() -> None:
-    if len(NOVA_CLIENT_SECRET) == 0:
+    """Aborts the test run when the NOVA client secret is not configured."""
+    if not NOVA_CLIENT_SECRET:
         logger.error("Nova client secret not set in the configuration")
         sys.exit(1)
 
@@ -191,6 +272,7 @@ def split_entitlements(value: Any) -> list[str]:
 
 
 def build_ojp2_fare_params(travellers: list[dict[str, Any]], subscriptions: str | bool | None, relationship: Any) -> FareParamStructure2:
+    """Builds the OJP2 FareParamStructure (travellers, entitlements, fare authority filter) for the test flow."""
 
     # travellers can't be empty. we already checked
     ojptravellers = []
@@ -201,7 +283,9 @@ def build_ojp2_fare_params(travellers: list[dict[str, Any]], subscriptions: str 
         ent_list = split_entitlements(raw_ent)
         entitlements = []
         for ent in ent_list:
-            entitlements.append(EntitlementProductStructure(fare_authority_ref="NOVA", entitlement_product_ref=ent, entitlement_product_name=ent))
+            entitlements.append(
+                EntitlementProductStructure(fare_authority_ref=FareAuthorityRef2(value="NOVA"), entitlement_product_ref=ent, entitlement_product_name=ent)
+            )
         entitlement_list = EntitlementProductListStructure(entitlement_product=entitlements)
         passenger_category = traveller.get("passenger_category")
         traveller.get("birthday")  # we cannot process this for the time being
@@ -223,12 +307,13 @@ def build_ojp2_fare_params(travellers: list[dict[str, Any]], subscriptions: str 
     return FareParamStructure2(
         fare_authority_filter=filters,
         traveller=ojptravellers,
-        passenger_category=[PassengerCategoryEnumeration.ADULT],
+        passenger_category=[PassengerCategoryEnumeration2.ADULT],
         fare_class=FareClassEnumeration.SECOND_CLASS,
     )
 
 
 def build_ojp_fare_params(travellers: list[dict[str, Any]], subscriptions: str | bool | None, relationship: Any) -> FareParamStructure:
+    """Builds the OJP1 FareParamStructure (travellers, entitlements, fare authority filter) for the test flow."""
 
     # travellers can't be empty. we already checked
     ojptravellers = []
@@ -241,12 +326,16 @@ def build_ojp_fare_params(travellers: list[dict[str, Any]], subscriptions: str |
         ent_list = split_entitlements(raw_ent)
         entitlements = []
         for ent in ent_list:
-            entitlements.append(EntitlementProductStructure(fare_authority_ref="NOVA", entitlement_product_ref=ent, entitlement_product_name=ent))
+            entitlements.append(
+                EntitlementProductStructure(fare_authority_ref=FareAuthorityRef2(value="NOVA"), entitlement_product_ref=ent, entitlement_product_name=ent)
+            )
         passenger_category = traveller.get("passenger_category")
         traveller.get("birthday")  # we cannot process this for the time being
         age = traveller.get("age")
 
-        ojptraveller = FarePassengerStructure(age=age, passenger_category=passenger_category, entitlement_product=entitlements)
+        # ojp1's FarePassengerStructure.entitlement_product is typed List[str]; the test data passes
+        # ojp2 EntitlementProductStructure objects (serialized the same way) - left as-is intentionally
+        ojptraveller = FarePassengerStructure(age=age, passenger_category=passenger_category, entitlement_product=entitlements)  # type: ignore[arg-type]
         ojptravellers.append(ojptraveller)
     filters = []
     if subscriptions:
@@ -259,10 +348,10 @@ def build_ojp_fare_params(travellers: list[dict[str, Any]], subscriptions: str |
         pass
 
     return FareParamStructure(
-        fare_authority_filter=filters,
+        fare_authority_filter=filters,  # type: ignore[arg-type]
         traveller=ojptravellers,
         passenger_category=[PassengerCategoryEnumeration.ADULT],
-        travel_class=FareClassEnumeration.SECOND_CLASS,
+        travel_class=FareClassEnumeration.SECOND_CLASS,  # type: ignore[arg-type]
     )
 
 
@@ -278,6 +367,7 @@ def non_negative_int(value: str) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parses the test-runner CLI args (--all / --id N / --abort)."""
     parser = argparse.ArgumentParser(description="Run network flow tests.")
     # allow either --all or --id, or neither. If both provided prefer --id.
     parser.add_argument("--all", action="store_true", help="Run all tests")
@@ -287,6 +377,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Test runner: replays the active entries of test_configuration.json end to end
+    (OJP trip request -> trip delivery -> fare request -> NOVA -> fare delivery) and reports failures."""
     args = parse_args(argv)
 
     number_of_failed_tests = 0
@@ -361,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
                 ojp_trip_request_xml = inputfile.read()
             # inject date if necessary
             if daysinthefuture is not None or start_time is not None:
-                ojp_trip_request_xml = inject_departure_datetime(ojp_trip_request_xml, daysinthefuture, start_time)
+                ojp_trip_request_xml = inject_departure_datetime(ojp_trip_request_xml, daysinthefuture or 0, start_time or "")
             xml_logger.log_serialized('ojp_trip_request.xml', ojp_trip_request_xml)
             try:
 
@@ -409,8 +501,8 @@ def main(argv: list[str] | None = None) -> int:
                     ojp_trip_result1 = parse_ojp(r)
                     ojp_trip_result_xml1 = serializer.render(ojp_trip_result1, ns_map=ns_map)
                     xml_logger.log_serialized('ojp_trip_reply.xml', ojp_trip_result_xml1)
-                    ojp_fare_params = build_ojp_fare_params(travellers, subscriptions, relationship)
-                    ojp_fare_request1 = map_ojp_trip_result_to_ojp_fare_request(ojp_trip_result1, ojp_fare_params)
+                    ojp_fare_params1 = build_ojp_fare_params(travellers, subscriptions, relationship)
+                    ojp_fare_request1 = map_ojp_trip_result_to_ojp_fare_request(ojp_trip_result1, ojp_fare_params1)
                     ojp_fare_request_xml1 = serializer.render(ojp_fare_request1, ns_map=ns_map)
                     xml_logger.log_serialized('ojp_fare_request.xml', ojp_fare_request_xml1)
 
@@ -419,14 +511,14 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         nova_response1 = None
                     if nova_response1:
-                        ojp_fare_result1: OjpfareDelivery = test_nova_to_ojp(nova_response1)
-                        ojp_fare_result_xml1 = serializer.render(ojp_fare_result1, ns_map=ns_map)
+                        ojp_fare_result1 = test_nova_to_ojp(nova_response1)
                         if ojp_fare_result1 is None:
                             raise OJPError("ERR100: No OJP Fare result obtained.")
-                        for fr in ojp_fare_result1.fare_result:
-                            for fr1 in fr.trip_fare_result:
-                                print("Legs: " + str(fr1.from_trip_leg_id_ref) + "-" + str(fr1.to_trip_leg_id_ref))
-                                print(fr1.fare_product)
+                        ojp_fare_result_xml1 = serializer.render(ojp_fare_result1, ns_map=ns_map)
+                        for fr_o1 in ojp_fare_result1.fare_result:
+                            for fr1_o1 in fr_o1.trip_fare_result:
+                                print("Legs: " + str(fr1_o1.from_trip_leg_id_ref) + "-" + str(fr1_o1.to_trip_leg_id_ref))
+                                print(fr1_o1.fare_product)
                                 print("\n")
                         xml_logger.log_serialized('ojp_fare_result.xml', ojp_fare_result_xml1)
                         if asserttext and not (asserttext in ojp_fare_result_xml1):
@@ -445,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
                         number_of_failed_tests += 1
                 else:
                     print("-> *** Testcase failure expected. ***")
-    print(f"*********************************************************")
+    print("*********************************************************")
     print(f"Number of failed tests: {number_of_failed_tests}")
     if number_of_failed_tests == 0:
         print("******************** TESTS SUCCEEDED *****************")

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""Convert an OJP 2.0 trip response into OJP 2.0 OJPFare requests (OJP2->OJP2 hop).
+
+Takes the OJPTripDelivery of an OJP 2.0 trip response and builds one OJPFareRequest
+per trip result, after replacing quay-level stops by their commercial parent stops.
+"""
 
 from datetime import UTC, datetime
 
@@ -35,11 +40,17 @@ config = ParserConfig(
 
 
 def parse_ojp2(body: str) -> Ojp:
+    """Parse an OJP 2.0 XML string into the generated ojp2 Ojp dataclass using the module-level parser config."""
     parser = XmlParser(config)
     return parser.from_string(body, ojp2.ojp.Ojp)
 
 
 def map_to_individual_ojpfarerequest(trip: TripStructure, now: XmlDateTime, ojp_fare_params: FareParamStructure) -> OjpfareRequest:
+    """Wrap a single OJP 2.0 TripStructure into an OjpfareRequest.
+
+    Uses the given fare params, or builds default ones (adult traveller, optionally
+    with HTA depending on USE_HTA) when no params are given.
+    """
     if ojp_fare_params is None:
         travellers = []
         if USE_HTA:
@@ -93,6 +104,10 @@ def map_to_individual_ojpfarerequest(trip: TripStructure, now: XmlDateTime, ojp_
 
 
 def preprocess_stops_to_commercial_stops(delivery: OjptripDeliveryStructure) -> OjptripDeliveryStructure:
+    """Replace quay-level stop point refs in the trip delivery by their commercial parent stops.
+
+    Also skips legs that NOVA cannot price (demand-responsive, coaches, car transport).
+    """
     # prepocessing every StopPointRef is replaced with the highest most parent for the processing in fares
     # parse context and create a dictionnary of the highest parent
     # as this does not work if no context exists we will have to do the dictionnary also in sloid2didok
@@ -132,6 +147,7 @@ def preprocess_stops_to_commercial_stops(delivery: OjptripDeliveryStructure) -> 
 
 
 def map_ojp2_trip_result_to_ojp2_fare_request(ojp: Ojp, ojp_fare_params: FareParamStructure) -> Ojp | None:
+    """Build an OJP 2.0 fare request with one OjpfareRequest per trip result of the (single) trip delivery."""
     if len(ojp.ojpresponse.service_delivery.ojptrip_delivery) != 1:
         return None
 

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""Map a NOVA Preisauskunft response to an OJP 1.0 OJPFareDelivery.
+
+Response direction of the OJP<->NOVA fare service: converts the NOVA SOAP
+PreisAuskunft reply into OJP 1.0 fare results returned to the OJP client.
+"""
 
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -23,6 +28,7 @@ from ojp import (
 
 
 def map_klasse_to_fareclass(klasse: KlassenTypCode) -> TypeOfFareClassEnumeration:
+    """Map the NOVA KlassenTypCode (travel class) to the OJP 1.0 TypeOfFareClassEnumeration."""
     if klasse == KlassenTypCode.KLASSE_1:
         return TypeOfFareClassEnumeration.FIRST
     elif klasse == KlassenTypCode.KLASSE_2:
@@ -35,6 +41,7 @@ import xml_logger
 
 
 def map_preis_auspraegung_to_trip_fare_result(preis_auspraegungen: list[PreisAuspraegung]) -> FareResultStructure | None:
+    """Build one OJP 1.0 FareResultStructure from the NOVA PreisAuspraegungen of a single bonded trip."""
     referenz = preis_auspraegungen[0].externe_verbindungs_referenz_id
     if referenz is None:
         return None
@@ -82,6 +89,10 @@ def map_preis_auspraegung_to_trip_fare_result(preis_auspraegungen: list[PreisAus
 
 
 def map_nova_reply_to_ojp_fare_delivery(soap: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput) -> OjpfareDelivery | None:
+    """Convert a full NOVA ErstellePreisAuskunft SOAP response into an OJP 1.0 OjpfareDelivery.
+
+    Groups the PreisAuspraegungen per trip (skipping Klassenwechsel entries) and maps each group to a FareResultStructure.
+    """
     if (
         soap.body is None
         or soap.body.erstelle_preis_auskunft_response is None
@@ -111,6 +122,7 @@ def map_nova_reply_to_ojp_fare_delivery(soap: PreisAuskunftServicePortTypeSoapv1
 
 
 def test_nova_to_ojp(soap: PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftOutput) -> OjpfareDelivery | None:
+    """Map a parsed NOVA response to an OJP 1.0 fare delivery (used by the __main__ demo)."""
     ojp_fare_delivery = map_nova_reply_to_ojp_fare_delivery(soap)
     return ojp_fare_delivery
 
