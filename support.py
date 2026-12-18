@@ -136,7 +136,7 @@ def build_timestamp(days_in_future: int | None = None, start_time: str | None = 
     if days_in_future is not None and (not isinstance(days_in_future, int) or days_in_future < 0):
         raise ValueError("days_in_future must be a non-negative integer.")
 
-    if start_time is not None:
+    if start_time is not None and start_time is not '':
         TIME_RE = re.compile(r'^(\d{2}):(\d{2}):(\d{2})$')
         m = TIME_RE.match(start_time)
         if not m:
