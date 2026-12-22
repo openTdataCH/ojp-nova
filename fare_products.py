@@ -1,3 +1,8 @@
+"""NOVA fare product catalog: maps NOVA produktNummer codes to their product names.
+
+Imported as `products` by map_nova_to_ojp.py and map_nova_to_ojp2.py to translate
+NOVA product numbers in fare responses into human-readable fare product names.
+"""
 products = {
     '84401': 'Léman Pass Tageskarte (nur Strecke)',
     '81541': 'Liv-LMot-Posc-St.Mo-Pon-Liv',

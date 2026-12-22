@@ -1,3 +1,8 @@
+"""One-off utility that extracts NOVA fare products from the Stammdaten XML dump.
+
+Reads nova_stammdaten.xml from the XML log directory and writes the resulting
+product number -> product name mapping to out.py, which serves as the basis for fare_products.py.
+"""
 import os
 import xml.etree.ElementTree as ET
 

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
+"""Experimental test client for the NOVA Vertrieb (erstelleAngebote / P&R offers) SOAP
+endpoint: builds a product-based offer request, sends it to NOVA with an OAuth2
+token and logs the request and response XML."""
 
 import json
 import logging
 import sys
 import traceback
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 import urllib3
@@ -21,6 +25,9 @@ from configuration import (
     NOVA_CLIENT_SECRET,
     NOVA_TOKEN_URL,
     NOVA_VERTRIEBS_PATH,
+    REQUEST_TIMEOUT,
+    VERIFY_SSL,
+    ssl_verify,
 )
 from nova import (
     VertriebsServicePortTypeSoapv14ErstelleAngebote,
@@ -34,6 +41,7 @@ ns_map = {'': 'http://www.siri.org.uk/siri', 'ojp': 'http://www.vdv.de/ojp'}
 
 
 def parse_nova_request(body: str) -> VertriebsServicePortTypeSoapv14ErstelleAngeboteInput:
+    """Parse a NOVA erstelleAngebote SOAP envelope into the xsdata input object."""
     config = ParserConfig(
         base_url=None,
         process_xinclude=False,
@@ -74,18 +82,24 @@ def parse_nova_request(body: str) -> VertriebsServicePortTypeSoapv14ErstelleAnge
 #                                                              verbindung=[]
 #                                                              ))))
 class OAuth2Helper:
+    """OAuth2 client-credentials helper for the NOVA token endpoint; the token is cached in memory."""
+
     # Credits: https://developer.byu.edu/docs/consume-api/use-api/oauth-20/oauth-20-python-sample-code
 
     def __init__(self, client_id: str, client_secret: str):
-        urllib3.disable_warnings()
+        """Store the NOVA client credentials and initialise the empty token cache."""
+        if not VERIFY_SSL:
+            # only suppress the InsecureRequestWarning when TLS verification is explicitly disabled (development)
+            urllib3.disable_warnings()
         self.client_id = client_id
         self.client_secret = client_secret
         self.current_token: dict[str, Any] | None = None
 
     def get_token(self, new_token: bool = False) -> str:
+        """Return the cached OAuth2 access token, fetching a new one from the NOVA token endpoint if needed."""
         if new_token or not self.current_token:
             data: dict[str, str] = {'grant_type': 'client_credentials', 'scope': 'api://e1710a9f-d3e8-4751-b662-42f242e79f20/.default'}
-            access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=False, allow_redirects=False, auth=(self.client_id, self.client_secret))
+            access_token_response = requests.post(NOVA_TOKEN_URL, data=data, verify=ssl_verify(), timeout=REQUEST_TIMEOUT, allow_redirects=False, auth=(self.client_id, self.client_secret))
             self.current_token = json.loads(access_token_response.text)
         if self.current_token is None:
             raise ValueError("No token available")
@@ -93,6 +107,7 @@ class OAuth2Helper:
 
 
 def get_nova_client() -> Client:
+    """Build an xsdata SOAP client for the NOVA Vertrieb service, authenticated with a fresh OAuth2 token."""
     # TODO: It might be more elegant to cache this client in some way, but we would need to handle the expiry of the token
     oauth_helper = OAuth2Helper(client_id=NOVA_CLIENT_ID, client_secret=NOVA_CLIENT_SECRET)
     oauth_helper.get_token()
@@ -105,7 +120,7 @@ def get_nova_client() -> Client:
     )
     parser = XmlParser(config)
 
-    location = NOVA_BASE_URL + NOVA_VERTRIEBS_PATH
+    location = urljoin(NOVA_BASE_URL, NOVA_VERTRIEBS_PATH)
     client = Client.from_service(VertriebsServicePortTypeSoapv14ErstelleAngebote, location=location, encoding="utf-8")
     client.parser = parser
 
@@ -113,6 +128,7 @@ def get_nova_client() -> Client:
 
 
 def test_get_nova_request() -> str:
+    """Return a canned product-based erstelleAngebote SOAP request as an XML string."""
     astr = """<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
   <soapenv:Header/>
   <soapenv:Body>
@@ -142,6 +158,7 @@ def test_get_nova_request() -> str:
 
 
 def test_nova_request_reply(ojp: Ojp) -> Any:
+    """Send the given NOVA request object through the Vertrieb client and log the XML response."""
     oauth_helper = OAuth2Helper(client_id=NOVA_CLIENT_ID, client_secret=NOVA_CLIENT_SECRET)
     access_token = oauth_helper.get_token()
     headers: dict[str, str] = {'Authorization': 'Bearer ' + access_token, "User-Agent": "OJP2NOVA/0.2"}
@@ -154,6 +171,7 @@ def test_nova_request_reply(ojp: Ojp) -> Any:
 
 
 def check_configuration() -> None:
+    """Exit with an error message if the NOVA client secret is not configured."""
     if len(NOVA_CLIENT_SECRET) == 0:
         print("Secrets not set in the configuration")
         sys.exit(1)

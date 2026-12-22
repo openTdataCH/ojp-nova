@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+"""Map an OJP 1.0 OJPFare request to a NOVA Preisauskunft (ErstellePreisAuskunft) SOAP request.
+
+Request direction of the OJP<->NOVA fare service: turns the trips, travellers
+and fare params of an OJP 1.0 fare request into the NOVA request sent to the
+NOVA Preisauskunft (see server.py).
+"""
 import logging
 import random
 import uuid
@@ -10,6 +16,7 @@ from configuration import (
     NOVA_VERKAUFS_GERAETE_ID,
     NOVA_VERKAUFS_STELLE,
     NOVA_VERTRIEBS_PUNKT,
+    VALIDATE_NOVA_REQUEST,
 )
 from nova import (
     ClientIdentifier,
@@ -32,12 +39,22 @@ from ojp import (
     Ojp,
     TimedLegStructure,
 )
-from support import OJPError, process_operating_ref, sloid2didok
+from support import (
+    OJPError,
+    process_operating_ref,
+    sloid2didok,
+    validate_required_elements,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def map_timed_leg_to_segment(timed_leg: TimedLegStructure) -> FahrplanVerbindungsSegment:
+    """Map one OJP 1.0 TimedLeg to a NOVA FahrplanVerbindungsSegment.
+
+    Converts board/alight stops to DIDOK, departure/arrival times, mode, line/train
+    number, tariff code (TC attribute) and intermediate stops.
+    """
     einstieg = sloid2didok(timed_leg.leg_board.stop_point_ref)
     ausstieg = sloid2didok(timed_leg.leg_alight.stop_point_ref)
     abfahrts_zeit = timed_leg.leg_board.service_departure.timetabled_time
@@ -104,6 +121,12 @@ def map_timed_leg_to_segment(timed_leg: TimedLegStructure) -> FahrplanVerbindung
 
 
 def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput | None:
+    """Convert an OJP 1.0 OJPFare request into a NOVA PreisAuskunft request.
+
+    Builds the angebots filters (product taxonomy), the reisende (travellers with
+    their discount cards) and one verbindung per pricable trip, then wraps them in
+    the ErstellePreisAuskunft SOAP input.
+    """
     if not (
         ojp.ojprequest
         and ojp.ojprequest.service_request
@@ -266,7 +289,11 @@ def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftSe
                 alter=r_alter, externe_reisenden_referenz_id=r_referenz, reisenden_typ=r_typ, ermaessigungs_karte_code=entitlements
             )
             reisende.append(reisender)
-    return PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput(
+    if not verbindungen:
+        raise OJPError("No pricable verbindung in the OJPFare request. NOVA requires at least one verbindung element.")
+    if not reisende:
+        raise OJPError("No reisender in the OJPFare request. NOVA requires at least one reisender element.")
+    nova_request = PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput(
         body=PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput.Body(
             erstelle_preis_auskunft=ErstellePreisAuskunft(
                 preis_auskunft_request=VerbindungPreisAuskunftRequest(
@@ -286,9 +313,13 @@ def map_fare_request_to_nova_request(ojp: Ojp, age: int = 30) -> PreisAuskunftSe
             )
         )
     )
+    if VALIDATE_NOVA_REQUEST:
+        validate_required_elements(nova_request, "NOVA ErstellePreisAuskunft request")
+    return nova_request
 
 
 def test_ojp_fare_request_to_nova_request(ojp: Ojp) -> PreisAuskunftServicePortTypeSoapv14ErstellePreisAuskunftInput:
+    """Build the NOVA request from an OJP 1.0 fare request and serialize it to XML for logging/debugging."""
     from xsdata.formats.dataclass.serializers import XmlSerializer
     from xsdata.formats.dataclass.serializers.config import SerializerConfig
 

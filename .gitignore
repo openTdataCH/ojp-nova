@@ -16,6 +16,8 @@ __pycache__/
 generated/out.py
 /build
 ojp_nova.egg-info/
+*.ENV
+*.env
 
 # Mac specific files
 .DS_Store
